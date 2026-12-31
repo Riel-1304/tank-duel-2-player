@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tank Duel</title>
+<style>
+body{margin:0;background:#16324f;color:#fff;font:16px system-ui,sans-serif;text-align:center}
+h1{margin:12px}
+canvas{width:100%;max-width:800px;background:#9fd3e8;display:block;margin:auto}
+div{margin:10px}
+input,button{font:inherit;padding:8px;border-radius:6px;border:0;margin:3px}
+button{background:#ffb703;font-weight:700;cursor:pointer}
+button:disabled{opacity:.4}
+input[type=range]{width:200px;vertical-align:middle}
+</style>
+</head>
+<body>
+<h1>Tank Duel</h1>
+<div id="lobby">
+  <button id="create">Create room</button>
+  <input id="code" placeholder="Room code" size="10" maxlength="4">
+  <button id="join">Join room</button>
+</div>
+<div id="status">Create a room, or type your friend’s code and join.</div>
+<canvas id="c" width="800" height="400"></canvas>
+<div>
+  <label>Angle <input type="range" id="angle" min="0" max="180" value="45"> <b id="av">45</b></label><br>
+  <label>Power <input type="range" id="power" min="20" max="100" value="60"> <b id="pv">60</b></label><br>
+  <button id="fire" disabled>Fire</button>
+  <button id="again" hidden>Play again</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const ctx = $('c').getContext('2d');
+const PREFIX = 'tankduel-';
+let conn, me = 0, ground = [], tanks = [], turn = 0, wind = 0, seed = 1, shell = null, over = false;
+
+const say = t => $('status').textContent = t;
+const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const newWind = () => Math.round(rand() * 40 - 20);
+
+function start(s) {
+  seed = s; over = false; shell = null; turn = 0;
+  const a = rand() * 6, b = rand() * 6;
+  ground = Array.from({length: 801}, (_, x) =>
+    Math.round(290 + 50 * Math.sin(x / 130 + a) + 20 * Math.sin(x / 47 + b)));
+  tanks = [{x: 80, hp: 100}, {x: 720, hp: 100}];
+  wind = newWind();
+  $('angle').value = me ? 135 : 45; labels();
+  $('again').hidden = true;
+  update(); draw();
+}
+
+function update() {
+  $('fire').disabled = over || shell || turn !== me || !conn;
+  if (!over) say(`You are ${me ? 'blue (right)' : 'red (left)'}. ${turn === me ? 'Your turn' : 'Friend’s turn'}. Wind ${wind < 0 ? 'left' : 'right'} ${Math.abs(wind)}`);
+}
+
+function draw() {
+  ctx.clearRect(0, 0, 800, 400);
+  ctx.fillStyle = '#4a7c3a';
+  ctx.beginPath(); ctx.moveTo(0, 400);
+  ground.forEach((y, x) => ctx.lineTo(x, y));
+  ctx.lineTo(800, 400); ctx.fill();
+  tanks.forEach((t, i) => {
+    const y = ground[t.x];
+    const deg = i === me ? +$('angle').value : (i ? 135 : 45);
+    const r = deg * Math.PI / 180;
+    ctx.fillStyle = ctx.strokeStyle = i ? '#1d4ed8' : '#d62828';
+    ctx.fillRect(t.x - 14, y - 10, 28, 10);
+    ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(t.x, y - 10);
+    ctx.lineTo(t.x + 18 * Math.cos(r), y - 10 - 18 * Math.sin(r)); ctx.stroke();
+    ctx.font = 'bold 16px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(t.hp + ' HP', t.x, y - 35);
+  });
+  if (shell) { ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(shell.x, shell.y, 4, 0, 7); ctx.fill(); }
+}
+
+function shoot(angle, power) {
+  const r = angle * Math.PI / 180, t = tanks[turn];
+  shell = {x: t.x + 18 * Math.cos(r), y: ground[t.x] - 10 - 18 * Math.sin(r),
+           vx: Math.cos(r) * power / 10, vy: -Math.sin(r) * power / 10};
+  update(); step();
+}
+
+function step() {
+  for (let i = 0; i < 2; i++) {
+    shell.x += shell.vx; shell.y += shell.vy;
+    shell.vy += 0.12; shell.vx += wind / 2000;
+    const x = Math.round(shell.x);
+    const hitTank = tanks.some(t => Math.hypot(shell.x - t.x, shell.y - ground[t.x] + 5) < 14);
+    if (x < 0 || x > 800) return endShot();
+    if (hitTank || shell.y >= ground[x]) return explode();
+  }
+  draw(); requestAnimationFrame(step);
+}
+
+function explode() {
+  const {x, y} = shell;
+  tanks.forEach(t => {
+    const d = Math.hypot(x - t.x, y - ground[t.x] + 5);
+    if (d < 50) t.hp = Math.max(0, t.hp - Math.round(50 - d * 0.7));
+  });
+  for (let i = 0; i <= 800; i++) {
+    const dx = i - x;
+    if (Math.abs(dx) < 30)
+      ground[i] = Math.min(390, Math.max(ground[i], Math.round(y + Math.sqrt(900 - dx * dx))));
+  }
+  endShot();
+}
+
+function endShot() {
+  shell = null;
+  const dead = tanks.map(t => t.hp <= 0);
+  if (dead[0] || dead[1]) {
+    over = true; $('again').hidden = false;
+    say(dead[0] && dead[1] ? 'Draw!' : dead[me] ? 'You lost!' : 'You won!');
+  } else { turn = 1 - turn; wind = newWind(); }
+  update(); draw();
+}
+
+function connect(c) {
+  conn = c;
+  c.on('open', () => {
+    $('lobby').hidden = true;
+    if (me === 0) newGame(); else say('Connected. Starting…');
+  });
+  c.on('data', m => {
+    if (m.type === 'start') start(m.seed);
+    if (m.type === 'fire') shoot(m.angle, m.power);
+    if (m.type === 'again' && me === 0) newGame();
+  });
+  c.on('close', () => { say('Your friend left. Refresh to start again.'); $('fire').disabled = true; });
+}
+
+function newGame() {
+  const s = 1 + Math.floor(Math.random() * 1e9);
+  conn.send({type: 'start', seed: s}); start(s);
+}
+
+const fail = e => say(`Couldn’t connect (${e.type}). Refresh and try again.`);
+
+$('create').onclick = () => {
+  const code = Math.random().toString(36).slice(2, 6).padEnd(4, 'x');
+  $('lobby').hidden = true; say('Creating room…');
+  const peer = new Peer(PREFIX + code);
+  peer.on('open', () => say(`Room code: ${code}. Send it to your friend and keep this page open.`));
+  peer.on('connection', c => { if (!conn) connect(c); else c.close(); });
+  peer.on('error', fail);
+};
+
+$('join').onclick = () => {
+  const code = $('code').value.trim().toLowerCase();
+  if (!code) return say('Type the room code first.');
+  me = 1; $('lobby').hidden = true; say('Joining…');
+  const peer = new Peer();
+  peer.on('open', () => connect(peer.connect(PREFIX + code, {reliable: true})));
+  peer.on('error', fail);
+};
+
+function labels() { $('av').textContent = $('angle').value; $('pv').textContent = $('power').value; }
+$('angle').oninput = $('power').oninput = () => { labels(); if (!shell) draw(); };
+
+$('fire').onclick = () => {
+  const m = {type: 'fire', angle: +$('angle').value, power: +$('power').value};
+  conn.send(m); shoot(m.angle, m.power);
+};
+$('again').onclick = () => {
+  if (me === 0) newGame(); else { conn.send({type: 'again'}); say('Asked for a new game…'); }
+};
+</script>
+</body>
+</html>
